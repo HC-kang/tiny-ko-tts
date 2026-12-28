@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>tiny-ko-tts: 브라우저에서 말하는 한국어 음성 합성</title>
+  <meta name="description" content="8.6MB 파일 하나에 차분한 한국어 목소리 셋. 서버 없이 이 브라우저에서 바로 들어 볼 수 있습니다.">
+  <meta property="og:title" content="tiny-ko-tts">
+  <meta property="og:description" content="8.6MB 파일 하나에 차분한 한국어 목소리 셋. 브라우저에서 바로 들어 보세요.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:url" content="https://hc-kang.github.io/tiny-ko-tts/">
+  <meta property="og:image" content="https://hc-kang.github.io/tiny-ko-tts/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="파랑, 노랑, 주황 바탕에 굵은 선으로 그린 세 사람과 tiny-ko-tts 글자">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#6c9bff">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="styles.css?v=2">
+</head>
+<body data-voice="E">
+  <main class="stage" id="stage">
+    <div class="cast" aria-hidden="true">
+      <div class="who" data-who="E"><img data-src="art/saebyeok.svg" alt="" draggable="false"><img class="closed" data-src="art/saebyeok-closed.svg" alt="" draggable="false"></div>
+      <div class="who" data-who="H"><img data-src="art/ohu.svg" alt="" draggable="false"><img class="closed" data-src="art/ohu-closed.svg" alt="" draggable="false"></div>
+      <div class="who" data-who="C"><img data-src="art/noeul.svg" alt="" draggable="false"><img class="closed" data-src="art/noeul-closed.svg" alt="" draggable="false"></div>
+    </div>
+
+    <header class="top">
+      <h1>tiny-ko-tts</h1>
+      <nav aria-label="바로 가기">
+        <a href="#use">코드로 쓰기</a>
+        <a href="https://github.com/HC-kang/tiny-ko-tts">GitHub</a>
+      </nav>
+    </header>
+
+    <section class="talk" aria-label="읽을 글과 목소리">
+      <p class="name" aria-live="polite"><b id="name">새벽</b><span id="about"></span></p>
+
+      <div class="speech" id="speech">
+        <div class="mirror" id="mirror" aria-hidden="true"></div>
+        <textarea id="text" rows="1" maxlength="1000" spellcheck="false" autocomplete="off" aria-label="읽을 글" placeholder="듣고 싶은 글을 쓰세요"></textarea>
+      </div>
+
+      <div class="panel" id="lines" hidden></div>
+      <div class="panel tune" id="tune" hidden>
+        <label>속도<input type="range" id="speed" min="0.6" max="1.8" step="0.05" value="1"><output for="speed"></output></label>
+        <label>음높이<input type="range" id="pitch" min="-5" max="5" step="0.5" value="0"><output for="pitch"></output></label>
+        <label>억양<input type="range" id="range" min="0" max="2" step="0.05" value="1"><output for="range"></output></label>
+      </div>
+
+      <div class="controls">
+        <button type="button" class="play" id="play" disabled><i aria-hidden="true"></i><span>듣기</span></button>
+        <div class="times" role="radiogroup" aria-label="목소리">
+          <button type="button" role="radio" data-voice="E">새벽</button>
+          <button type="button" role="radio" data-voice="H">오후</button>
+          <button type="button" role="radio" data-voice="C">노을</button>
+        </div>
+        <div class="tools">
+          <button type="button" id="open-lines" aria-expanded="false" aria-controls="lines">예문</button>
+          <button type="button" id="open-tune" aria-expanded="false" aria-controls="tune">조절</button>
+          <button type="button" id="save" disabled>저장</button>
+          <button type="button" id="share">링크</button>
+        </div>
+      </div>
+      <p class="status" id="status" role="status">모델을 받는 중입니다.</p>
+    </section>
+  </main>
+
+  <div class="paper">
+    <section class="about">
+      <p>8.6MB 파일 하나에 목소리 셋이 들어 있습니다. 병원과 상담 안내처럼 정해진 글을 또렷하게 읽는 데 맞췄고, 숫자, 단위, 날짜, 전화번호, 검사 수치를 스스로 풀어 읽습니다.</p>
+      <p>소리는 이 브라우저 안에서 만듭니다. 쓴 글은 기기 밖으로 나가지 않습니다. 세 목소리는 글 설명으로 새로 만든 가상 목소리이고, 학습에 실제 사람의 녹음을 쓰지 않았습니다.</p>
+    </section>
+
+    <section id="use" class="use">
+      <h2>코드로 쓰기</h2>
+      <p>상업적으로도 쓸 수 있습니다. 모델 파일은 <a href="https://github.com/HC-kang/tiny-ko-tts/releases/latest">릴리스</a>에서 받습니다.</p>
+      <h3>웹 페이지</h3>
+      <pre tabindex="0"><code>import { TinyKoTTS } from "https://hc-kang.github.io/tiny-ko-tts/js/tiny-ko-tts.js";
+
+const tts = await TinyKoTTS.load();
+button.onclick = () =&gt; tts.play("예약은 12월 27일 오후 3시입니다.", { voice: "C" });</code></pre>
+      <p><code>speak()</code>를 부르면 소리와 함께 글자마다의 시각과 음높이를 돌려받습니다. 위 대사에서 읽는 자리를 따라가는 것도 그 값으로 합니다. 새벽은 <code>"E"</code>, 오후는 <code>"H"</code>, 노을은 <code>"C"</code>입니다.</p>
+      <h3>Python</h3>
+      <pre tabindex="0"><code>from tiny_ko_tts.onnx_infer import Synthesizer, write_wav
+
+tts = Synthesizer("tiny-ko-tts-int8.onnx")
+wave = tts.speak("혈압약은 하루 2번, 1정씩 드세요.", voice="H")
+write_wav("dose.wav", wave, tts.sample_rate)</code></pre>
+    </section>
+
+    <section id="numbers" class="numbers">
+      <h2>잰 값</h2>
+      <p>고정한 평가 문장을 읽힌 소리를 Whisper large-v3-turbo로 받아써서, 틀린 음절의 비율을 쟀습니다. 낮을수록 또렷합니다. 자연스러움을 나타내는 값은 아닙니다.</p>
+      <div class="table"><table>
+        <thead><tr><th scope="col">문장</th><th scope="col">새벽</th><th scope="col">오후</th><th scope="col">노을</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">일반 160문장</th><td>0.13%</td><td>0.08%</td><td>0.06%</td></tr>
+          <tr><th scope="row">의료와 상담 120문장</th><td>0.51%</td><td>0.40%</td><td>0.34%</td></tr>
+        </tbody>
+      </table></div>
+      <p>CPU 속도는 Apple M5 Max에서 스레드 하나로 실시간의 약 135배입니다. 잰 방법과 자세한 값은 <a href="https://github.com/HC-kang/tiny-ko-tts/blob/main/docs/model-card.md">모델 카드</a>에 있습니다.</p>
+    </section>
+
+    <section class="limits">
+      <h2>알아 둘 것</h2>
+      <ul>
+        <li>드문 진료과와 병 이름은 다른 말로 들릴 수 있습니다. 약 용량과 예약 시각처럼 틀리면 안 되는 내용은 글로도 함께 보여 주세요.</li>
+        <li>감정이나 말투를 고르는 기능은 없습니다. 한자는 읽지 못하고 건너뜁니다.</li>
+        <li>실제 사람인 것처럼 속이는 일에 쓰지 마세요. 듣는 사람에게 합성한 소리라고 알려 주세요.</li>
+      </ul>
+      <p>코드, 모델, 캐릭터 그림은 모두 Apache-2.0입니다. 그림은 생성 모델로 그렸고 실제 사람을 본뜨지 않았습니다. 만든 방법과 바탕이 된 코드는 <a href="https://github.com/HC-kang/tiny-ko-tts#만든-방법">README</a>에 있습니다.</p>
+    </section>
+  </div>
+
+  <script type="module" src="js/app.js?v=2"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+[project]
+name = "tiny-ko-tts"
+version = "1.0.0"
+description = "약 455만 파라미터 한국어 TTS. INT8 ONNX, 24 kHz 모노."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+# 합성 예제에 필요한 것만 둔다.
+dependencies = ["numpy>=2,<3", "onnxruntime>=1.20,<2"]
+
+[dependency-groups]
+# 교사 음성 생성, 학습, 검수, 변환. 추론에는 필요 없다.
+train = [
+  "torch==2.16.0",
+  "torchaudio",
+  "transformers>=5,<6",
+  "mlx-audio==0.6.13",
+  "mlx-lm",
+  "mlx-whisper",
+  "onnx==1.24.0",
+  "librosa",
+  "soundfile",
+  "scipy",
+  "matplotlib",
+  "huggingface_hub>=1",
+]
+
+[project.urls]
+Homepage = "https://hc-kang.github.io/tiny-ko-tts/"
+Repository = "https://github.com/HC-kang/tiny-ko-tts"
+
+[tool.uv.dependency-groups]
+# 학습과 변환은 3.12에서만 돌려 봤다.
+train = { requires-python = ">=3.12,<3.13" }
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"

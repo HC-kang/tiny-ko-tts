@@ -1,0 +1,39 @@
+# 데모(web/)를 GitHub Pages에 올린다. 모델 파일은 git에 넣지 않으므로 릴리스에서 받아 함께 싣는다.
+name: pages
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    if: ${{ !github.event.repository.private }}      # 비공개일 때는 Pages를 쓸 수 없다
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 모델 받기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p model web/assets
+          gh release download --pattern 'tiny-ko-tts-int8.onnx' --pattern SHA256SUMS.txt --dir model
+          (cd model && sha256sum --check --ignore-missing SHA256SUMS.txt)
+          gzip -9 -n -c model/tiny-ko-tts-int8.onnx > web/assets/tiny-ko-tts-int8.onnx.gz
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,29 @@
+tiny-ko-tts
+
+이 저장소의 코드는 Apache License 2.0으로 배포한다. LICENSE를 본다.
+
+바탕이 된 코드
+- tiny-voca-nl (Apache-2.0, https://github.com/tetsuo/tiny-voca-nl, 커밋 63566400b13c184d10d6da1a563c4f6c7f3ccac5):
+  모델 구조, 손실, 학습기, ONNX 변환. 한국어용으로 고쳤고 eSpeak NG 의존성을 없앴다.
+- tiny-voca (Apache-2.0, https://github.com/n4ze3m/tiny-voca): 위 포크의 원본.
+- 한국어 발음 규칙과 영어 사전의 바탕이 된 코드(Apache-2.0)는 README.md의 "만든 방법"에 있다.
+  브라우저용 발음 처리(web/js/frontend.js, tables.js)에도 같은 규칙과 사전이 들어 있다.
+
+데모가 실행할 때 받는 것 (이 저장소에 들어 있지 않다)
+- onnxruntime-web 1.20.1 (MIT, Microsoft, jsDelivr에서 받는다).
+- Do Hyeon, IBM Plex Sans KR (SIL Open Font License 1.1, Google Fonts에서 받는다). web/og.png와 media/demo.webp에 글자 모양이 보인다.
+
+그림
+- web/art/의 캐릭터 그림, web/og.png, media/demo.webp도 Apache License 2.0으로 배포한다. 이미지 생성 모델로 그렸다.
+
+학습에 쓴 모델 (이 저장소에 들어 있지 않다)
+- Qwen3-TTS 1.7B VoiceDesign, Base (Apache-2.0, QwenLM/Qwen3-TTS, mlx-community 변환본): 가상 목소리 설계와 학습 음성 생성.
+- kresnik/wav2vec2-large-xlsr-korean (Apache-2.0): 음절 정렬.
+- Whisper large-v3-turbo (MIT, OpenAI, mlx-community 변환본): 음성 검수와 평가.
+- Qwen3.6-35B-A3B (Apache-2.0, mlx-community 변환본): 학습 문장 작성.
+
+학습 문장
+- Common Voice 한국어 문장 (CC0 1.0, https://github.com/common-voice/common-voice).
+- 자세한 출처와 개수는 docs/data.md에 있다.
+
+실제 사람의 녹음이나 그 복제음은 학습에 쓰지 않았다.

@@ -128,6 +128,10 @@ async function* gathered(source) {
   try {
     for (;;) {
       while (!waiting && !over) await new Promise((go) => { wake = go; });
+      for (let size = -1; size !== waiting.length && !over;) {      // 합성하느라 밀린 조각은 태스크마다 하나씩 온다. 더 오지 않을 때까지 받는다
+        size = waiting.length;
+        await new Promise((next) => setTimeout(next));
+      }
       const piece = waiting;
       waiting = "";
       if (piece) yield piece;

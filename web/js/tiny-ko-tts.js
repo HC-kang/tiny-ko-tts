@@ -16,6 +16,7 @@ const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 const MODEL = new URL("../assets/tiny-ko-tts-int8.onnx.gz", import.meta.url).href;
 const CACHE = "tiny-ko-tts-1.0.0", RATE = 24000, HOP = 256, MAX_TOKENS = 512, MAX_FRAMES = 3000, PEAK = 0.99;
 const FADE = 240, SEARCH = 144;      // 조각을 10ms 겹쳐 잇고, 파형이 맞는 자리를 앞뒤 6ms에서 찾는다
+const GATHER = 50;      // 밀린 글 조각을 모으는 시간의 한도(ms)
 export const VOICES = ["C", "E", "H"];
 
 async function download(url, onProgress) {
@@ -128,7 +129,8 @@ async function* gathered(source) {
   try {
     for (;;) {
       while (!waiting && !over) await new Promise((go) => { wake = go; });
-      for (let size = -1; size !== waiting.length && !over;) {      // 합성하느라 밀린 조각은 태스크마다 하나씩 온다. 더 오지 않을 때까지 받는다
+      // 합성하느라 밀린 조각은 태스크마다 하나씩 온다. 더 오지 않을 때까지 받되, 가려진 탭에서 타이머가 늦으면 조각이 끊이지 않을 수 있어 한도를 둔다
+      for (let size = -1, until = performance.now() + GATHER; size !== waiting.length && !over && performance.now() < until;) {
         size = waiting.length;
         await new Promise((next) => setTimeout(next));
       }

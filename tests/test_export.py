@@ -224,6 +224,48 @@ class TextTests(unittest.TestCase):
             self.assertEqual((len(stored), rate), (len(audio), 24000))
             self.assertLess(float(np.abs(stored - audio).max()), 1e-4)
 
+    def test_incoming_text_waits_for_two_more_words(self):
+        incoming, taken = onnx_infer.Incoming(), []
+        for piece in ("오늘 경", "기는 96", " 대 80으", "로 이겼습니다", ". 네", ". 2026. 12", ". 25. 금요일\n끝"):
+            for words, ended in incoming.feed(piece):
+                stop = len(words) if ended else len(words) - onnx_infer.AHEAD
+                taken.append((piece, " ".join(words[incoming.said:stop]), ended))
+                incoming.said = stop
+        self.assertEqual(taken, [(" 대 80으", "오늘 경기는", False), ("로 이겼습니다", "96", False), (". 네", "대 80으로 이겼습니다.", True),
+                                 (". 2026. 12", "네.", True), (". 25. 금요일\n끝", "2026. 12. 25. 금요일.", True)])
+        self.assertEqual([(words, ended) for words, ended in incoming.feed(last=True)], [(["끝."], True)])
+
+    def test_streamed_words_are_each_heard_once(self):
+        class Fake(Synthesizer):        # 토큰마다 4프레임 동안 토큰 번호를 낸다
+            def __init__(self, max_tokens=512):
+                self.voices, self.max_tokens, self.longest = ["a"], max_tokens, 0
+
+            def synthesize(self, phones, *_):
+                self.longest = max(self.longest, len(phones))
+                return np.repeat(np.array(phones.ids, dtype=np.float32), 4 * onnx_infer.HOP), np.full(len(phones), 4)
+
+        def heard(waves):
+            wave = np.concatenate(list(waves))
+            runs = np.split(wave, np.flatnonzero(np.diff(wave)) + 1)
+            return [int(run[0]) for run in runs if len(run) > 2 * onnx_infer.HOP]
+        text = "가나 다라 마바 사아자 차카. 타파, 하거 너더 러머 버서 어저 처커 터퍼! " + " ".join(["고노", "도로", "모보,"] * 20)
+        whole = heard([np.repeat(np.array(readable(sentence).ids, dtype=np.float32), 4 * onnx_infer.HOP) for sentence in sentences(text)])
+        self.assertEqual(heard(Fake().stream(text, peak=None)), whole)
+        for size in (1, 5, 40, len(text)):
+            fake = Fake()
+            waves = list(fake.stream((text[i:i + size] for i in range(0, len(text), size)), peak=None))
+            self.assertEqual(heard(waves), whole, size)
+            self.assertLess(fake.longest, 200 if size < 40 else 400)      # 긴 문장의 앞말을 끝없이 다시 만들지 않는다
+        for limit in (20, 30, 60):      # 한 번에 만들 수 있는 길이가 짧아도 모두 읽는다
+            said = [i for i in heard(Fake(limit).stream(iter([text]), peak=None)) if i > 75]
+            self.assertEqual(said, [i for i in whole if i > 75], limit)
+        with self.assertRaisesRegex(ValueError, "너무 깁니다"):
+            list(Fake(12).stream(iter(["가나다라마바사아자차카타파하"])))
+        arrived = []
+        next(Fake().stream(arrived.append(word) or word + " " for word in text.split()))
+        self.assertEqual(len(arrived), 1 + onnx_infer.AHEAD)
+        self.assertEqual(list(Fake().stream(iter(["", " ", "!!!"]))), [])
+
     def test_peak_limit_scales_the_whole_signal(self):
         for wave in (np.array([0.0, 0.5, -1.077, 0.25]), torch.tensor([0.0, 0.5, -1.077, 0.25])):
             limited = limit_peak(wave)

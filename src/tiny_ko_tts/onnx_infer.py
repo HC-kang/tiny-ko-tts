@@ -15,13 +15,29 @@ import wave as wavefile
 
 import numpy as np
 
-from .text import NothingToPronounce, frontend_fingerprint, phonemize, tokenize
+from .text import PUNCTUATION, SP, NothingToPronounce, frontend_fingerprint, phonemize, tokenize
+
+HOP = 256                       # 한 프레임의 표본 수
 
 PEAK = 0.99                     # 16비트로 저장할 때 잘리지 않게 하는 최대 크기
 _CLOSING = "\"'”’)]」』»"        # 마침표 뒤에 올 수 있는 닫는 부호
 _SENTENCE_END = re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…][" + re.escape(_CLOSING) + r"]))\s+")
 _NUMBER_END = re.compile(r"(?:^|\s)\d+\.$")     # "2026. 12. 25."과 "1. 첫째"는 나누지 않는다
 _CLAUSE_END = re.compile(r"(?<=[,;:])\s+")
+AHEAD = 2                       # 글이 조금씩 들어올 때 미리 보는 뒤 단어 수
+_FADE, _SEARCH = 240, 144       # 조각을 10ms 겹쳐 잇고, 파형이 맞는 자리를 앞뒤 6ms에서 찾는다
+
+
+def _divide(line):
+    """한 줄을 (끝난 문장 목록, 아직 끝나지 않은 나머지)로 나눈다."""
+    *ended, rest = _SENTENCE_END.split(line)
+    found, current = [], ""
+    for piece in ended:
+        current = f"{current} {piece}".strip()
+        if not _NUMBER_END.search(current):
+            found.append(current)
+            current = ""
+    return found, f"{current} {rest}".strip()
 
 
 def sentences(text):
@@ -29,13 +45,8 @@ def sentences(text):
     끝 부호가 있어야 마지막 음절이 길어지고 음이 내려간다."""
     found = []
     for line in text.replace("\ufeff", " ").splitlines():
-        current = ""
-        for piece in _SENTENCE_END.split(" ".join(line.split())):
-            current = f"{current} {piece}".strip()
-            if not _NUMBER_END.search(current):
-                found.append(current)
-                current = ""
-        found.append(current)
+        ended, rest = _divide(" ".join(line.split()))
+        found += [*ended, rest]
     return [finished(part) for part in found if any(char.isalnum() for char in part)]
 
 
@@ -93,6 +104,69 @@ def read_text(text, synthesize, max_tokens):
     return waves, spoken
 
 
+class Incoming:
+    """조금씩 들어오는 글에서 지금 읽어도 되는 단어를 고른다.
+
+    모델은 뒤에 오는 말을 보고 길이와 억양을 정한다. 숫자를 읽는 법도 뒤 단어에 달려 있다("96 대 80").
+    그래서 뒤 단어가 ``AHEAD``개 들어온 단어까지만 읽는다. 문장이 끝나면 남은 단어를 모두 읽는다.
+    """
+
+    def __init__(self):
+        self.text = ""          # 아직 끝나지 않은 문장과 덜 들어온 단어
+        self.start = self.said = 0      # 이 문장에서 합성에 넣을 첫 단어, 이미 읽은 단어 수
+
+    def feed(self, piece="", last=False):
+        """글을 더하고 (단어 목록, 문장이 끝났는지)를 차례로 낸다. 받은 쪽은 ``said``를 읽은 데까지 옮긴다."""
+        self.text += piece.replace("\ufeff", " ")
+        lines = self.text.splitlines(keepends=True) or [""]
+        whole = last or lines[-1] != lines[-1].rstrip("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+        self.text = "" if whole else lines.pop()
+        for line in lines:
+            ended, rest = _divide(" ".join(line.split()))
+            yield from self._finish([*ended, rest])
+        cut = max((i + 1 for i, char in enumerate(self.text) if char.isspace()), default=0)
+        ended, rest = _divide(" ".join(self.text[:cut].split()) + " " * (cut > 0))
+        self.text = f"{rest} {self.text[cut:]}" if rest else self.text[cut:]
+        yield from self._finish(ended)
+        words = rest.split()
+        if len(words) - AHEAD > self.said:
+            yield words, False
+
+    def _finish(self, ended):
+        for sentence in ended:
+            if any(char.isalnum() for char in sentence):
+                yield finished(sentence).split(), True
+            self.start = self.said = 0
+
+
+def _breaks(phones):
+    """단어나 구두점 하나하나가 끝나는 토큰의 자리."""
+    final = len(phones.symbols) - 2         # <eos> 앞
+    return [i for i, symbol in enumerate(phones.symbols) if symbol == SP or symbol in PUNCTUATION or i == final]
+
+
+class _Joiner:
+    """따로 합성한 조각을 이어 붙인다. 다음 조각과 겹칠 끝 10ms는 내보내지 않고 들고 있는다."""
+
+    def __init__(self):
+        self.held = np.zeros(0, dtype=np.float32)
+
+    def add(self, wave, begin, end, last):
+        """``wave[begin:end]``를 앞 조각 뒤에 잇는다. begin 앞의 소리는 앞 조각과 같은 말이라서 겹치는 데 쓴다."""
+        held, size = self.held, len(self.held)
+        if size and begin >= size + _SEARCH:
+            places = range(begin - size - _SEARCH, min(begin - size + _SEARCH, end - size) + 1, 4)
+            alike = [float(held @ wave[at:at + size]) / (float(np.linalg.norm(wave[at:at + size])) + 1e-3) for at in places]
+            at = places[int(np.argmax(alike))]
+            rise = np.linspace(0, 1, size, dtype=np.float32)
+            piece = np.concatenate([held * (1 - rise) + wave[at:at + size] * rise, wave[at + size:end]])
+        else:
+            piece = np.concatenate([held, wave[begin:end]])
+        keep = 0 if last else min(_FADE, len(piece))
+        self.held = piece[len(piece) - keep:]
+        return piece[:len(piece) - keep]
+
+
 def limit_peak(wave, peak=PEAK):
     """가장 큰 표본이 ``peak``를 넘으면 전체를 같은 비율로 줄인다. numpy와 torch 배열을 모두 받는다."""
     loudest = float(abs(wave).max()) if len(wave) else 0.0
@@ -137,6 +211,71 @@ class Synthesizer:
         waves, _ = read_text(text, lambda phones, _: self.synthesize(phones, voice, speed, pitch_shift, pitch_range)[0], self.max_tokens)
         wave = np.concatenate(waves)
         return wave if peak is None else limit_peak(wave, peak)
+
+    def stream(self, text, voice=None, speed=1.0, pitch_shift=0.0, pitch_range=1.0, peak=PEAK):
+        """만드는 대로 float32 소리를 차례로 낸다. 이어 붙이면 글 전체의 소리다.
+
+        ``text``가 글이면 문장마다 낸다. 글 조각을 차례로 내는 것(언어 모델의 출력)이면 문장이 끝나기를 기다리지 않고
+        뒤 단어가 두 개 들어온 단어까지 읽는다. 조각은 단어 가운데에서 끊겨도 된다.
+        """
+        def render(phones):
+            return self.synthesize(phones, voice, speed, pitch_shift, pitch_range)
+
+        def keep(wave):
+            return wave if peak is None else limit_peak(wave, peak)
+        if isinstance(text, str):
+            for sentence in sentences(text):
+                try:
+                    yield keep(np.concatenate(read_text(sentence, lambda phones, _: render(phones)[0], self.max_tokens)[0]))
+                except NothingToPronounce:
+                    pass
+            return
+        incoming, joiner = Incoming(), _Joiner()
+
+        def read(words, ended):
+            goal = len(words) if ended else len(words) - AHEAD
+            while incoming.said < goal:
+                found = None
+                see = len(words)
+                while found is None:
+                    stop = goal if see == len(words) else max(incoming.said + 1, see - AHEAD)
+                    found = self._words(words[incoming.start:see], incoming.said - incoming.start, stop - incoming.start, render)
+                    if found is None and see > incoming.said + 1:       # 너무 길다. 뒤를 줄이고, 그래도 길면 앞을 버린다
+                        see = max(incoming.said + 1, (incoming.said + see) // 2)
+                    elif found is None and incoming.start < incoming.said:
+                        incoming.start = incoming.said
+                    elif found is None:
+                        raise ValueError(f"한 단어가 너무 깁니다: {words[incoming.said][:40]!r}")
+                incoming.said = stop
+                if stop - incoming.start > 24:          # 긴 문장에서 같은 앞말을 끝없이 다시 만들지 않는다
+                    incoming.start = stop - 8
+                wave, begin, end = found
+                piece = joiner.add(keep(wave), begin, end, ended and stop == len(words))
+                if len(piece):
+                    yield piece
+        for piece in text:
+            for words, ended in incoming.feed(piece):
+                yield from read(words, ended)
+        for words, ended in incoming.feed(last=True):
+            yield from read(words, ended)
+
+    def _words(self, words, said, stop, render):
+        """단어들을 함께 합성하고 [said, stop)번째 단어의 자리를 (소리, 시작, 끝)으로 돌려준다. 너무 길면 None이다."""
+        def count(part):
+            try:
+                return len(_breaks(readable(" ".join(part)))) if part else 0
+            except NothingToPronounce:
+                return 0
+        try:
+            phones = readable(" ".join(words))
+        except NothingToPronounce:
+            return np.zeros(0, dtype=np.float32), 0, 0
+        wave, frames = render(phones) if len(phones) <= self.max_tokens else (None, None)
+        if wave is None:
+            return None
+        ends = [0, *(np.cumsum(frames)[_breaks(phones)] * HOP).tolist()]
+        begin = ends[min(count(words[:said]), len(ends) - 1)]
+        return wave, begin, len(wave) if stop == len(words) else max(begin, ends[min(count(words[:stop]), len(ends) - 1)])
 
 
 def write_wav(path, wave, sample_rate):

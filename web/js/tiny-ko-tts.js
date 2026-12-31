@@ -4,13 +4,18 @@
 //     const tts = await TinyKoTTS.load();
 //     await tts.play("예약은 12월 27일 오후 3시입니다.", { voice: "C" });
 //
+// 글이 조금씩 나올 때(언어 모델의 출력)는 글 대신 그 조각을 차례로 내는 것을 넘긴다. 문장이 끝나기 전에 읽기 시작한다.
+//
+//     await tts.play(answer);      // 비동기 제너레이터나 ReadableStream
+//
 // speak()는 소리와 함께 글자마다의 시각과 음높이를 돌려준다. 자막을 맞출 때 쓴다.
 import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.wasm.min.mjs";
-import { phonemize, sentences, shorter } from "./frontend.js";
+import { AHEAD, Incoming, phonemize, sentences, shorter } from "./frontend.js";
 
 const RUNTIME = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 const MODEL = new URL("../assets/tiny-ko-tts-int8.onnx.gz", import.meta.url).href;
 const CACHE = "tiny-ko-tts-1.0.0", RATE = 24000, HOP = 256, MAX_TOKENS = 512, MAX_FRAMES = 3000, PEAK = 0.99;
+const FADE = 240, SEARCH = 144;      // 조각을 10ms 겹쳐 잇고, 파형이 맞는 자리를 앞뒤 6ms에서 찾는다
 export const VOICES = ["C", "E", "H"];
 
 async function download(url, onProgress) {
@@ -57,8 +62,8 @@ function pitchOf(low, begin, end) {
   return found.length ? found.sort((x, y) => x - y)[found.length >> 1] : null;
 }
 
-/** 토큰마다의 길이를 글자마다의 시각으로 모으고 음높이를 잰다. 쉼은 char가 빈 문자열이다. */
-function timeline(phones, frames, wave) {
+/** 토큰마다의 길이를 글자마다의 시각으로 모으고 음높이를 잰다. 쉼은 char가 빈 문자열이다. from과 to(초) 사이의 글자만 낸다. */
+function timeline(phones, frames, wave, from = 0, to = Infinity) {
   const chars = [...phones.pronounced], marks = [], low = new Float32Array(Math.floor(wave.length / 3));
   for (let i = 0; i < low.length; i++) low[i] = (wave[3 * i] + wave[3 * i + 1] + wave[3 * i + 2]) / 3;
   let at = 0;
@@ -69,13 +74,69 @@ function timeline(phones, frames, wave) {
     else if (k && k < phones.owner.length - 1) marks.push({ char: "", owner, begin: at, end });
     at = end;
   });
-  return marks.map(({ char, begin, end }) => ({ char, begin, end, pitch: /[가-힣]/.test(char) ? pitchOf(low, begin, end) : null }));
+  return marks.filter(({ begin, end }) => begin > from - 1e-6 && end < to + 1e-6).map(({ char, begin, end }) => ({ char, begin, end, pitch: /[가-힣]/.test(char) ? pitchOf(low, begin, end) : null }));
 }
 
 function limited(wave) {
   let loudest = 0;
   for (const x of wave) loudest = Math.max(loudest, Math.abs(x));
   return loudest > PEAK ? wave.map((x) => (x * PEAK) / loudest) : wave;
+}
+
+/** 단어나 구두점 하나하나가 끝나는 토큰의 자리. 3은 단어 사이, 5-16은 구두점이다. */
+const breaks = (phones) => phones.ids.flatMap((id, i) => (id === 3 || (id >= 5 && id <= 16) || i === phones.ids.length - 2 ? [i] : []));
+const count = (words) => { const phones = phonemize(words.join(" ")); return phones.empty ? 0 : breaks(phones).length; };
+
+/** 따로 합성한 조각을 이어 붙인다. 다음 조각과 겹칠 끝 10ms는 내보내지 않고 들고 있는다. */
+class Joiner {
+  held = new Float32Array(0);
+
+  /** wave[begin, end)를 앞 조각 뒤에 잇는다. begin 앞의 소리는 앞 조각과 같은 말이라서 겹치는 데 쓴다. origin은 돌려주는 소리의 첫 표본이 wave의 어디인지다. */
+  add(wave, begin, end, last) {
+    const { held } = this, size = held.length;
+    let origin = begin - size;
+    if (size && begin >= size + SEARCH) {
+      let best = -Infinity;
+      for (let at = begin - size - SEARCH; at <= Math.min(begin - size + SEARCH, end - size); at += 4) {
+        let same = 0, power = 0;
+        for (let i = 0; i < size; i++) { same += held[i] * wave[at + i]; power += wave[at + i] ** 2; }
+        const alike = same / (Math.sqrt(power) + 1e-3);
+        if (alike > best) { best = alike; origin = at; }
+      }
+    }
+    const piece = new Float32Array(end - origin), blend = origin >= 0 && size && begin >= size + SEARCH;
+    piece.set(wave.subarray(Math.max(0, blend ? origin : begin), end), blend ? 0 : size);
+    for (let i = 0; i < size; i++) piece[i] = blend ? held[i] * (1 - i / (size - 1)) + piece[i] * (i / (size - 1)) : held[i];
+    const keep = last ? 0 : Math.min(FADE, piece.length);
+    this.held = piece.slice(piece.length - keep);
+    return { piece: piece.slice(0, piece.length - keep), origin };
+  }
+}
+
+/** 글 조각을 뒤에서 미리 받아 둔다. 합성하는 사이에 들어온 조각은 한꺼번에 낸다. */
+async function* gathered(source) {
+  const reader = source.getReader?.(), from = reader ?? source[Symbol.asyncIterator]?.() ?? source[Symbol.iterator]();
+  let waiting = "", over = false, failed = null, wake = () => {};
+  (async () => {
+    for (;;) {
+      const { done, value } = await (reader ? reader.read() : from.next());
+      if (done || over) return;
+      waiting += value;
+      wake();
+    }
+  })().catch((e) => { failed = e; }).finally(() => { over = true; wake(); });
+  try {
+    for (;;) {
+      while (!waiting && !over) await new Promise((go) => { wake = go; });
+      const piece = waiting;
+      waiting = "";
+      if (piece) yield piece;
+      else if (failed) throw failed;
+      else return;
+    }
+  } finally {
+    if (!over) { over = true; reader ? reader.cancel().catch(() => {}) : from.return?.(); }
+  }
 }
 
 export class TinyKoTTS {
@@ -91,30 +152,76 @@ export class TinyKoTTS {
 
   constructor(session) { this.session = session; this.sampleRate = RATE; this.voices = VOICES; }
 
-  /** 문장마다 { text, wave, marks, seconds }를 차례로 낸다. 긴 글은 첫 문장부터 바로 들려줄 수 있다.
+  /** 만드는 대로 { text, wave, marks, seconds }를 차례로 낸다. wave를 이어 붙이면 글 전체의 소리다.
+   *  text가 글이면 문장마다 낸다. 글 조각을 차례로 내는 것(이터레이터, 비동기 이터레이터, ReadableStream)이면 문장이 끝나기를
+   *  기다리지 않고, 뒤 단어가 두 개 들어온 단어까지 읽는다. 조각은 단어 가운데에서 끊겨도 된다.
    *  voice "C" "E" "H", speed 0.25-4, pitch 반음, range 억양의 폭(1이 기본). */
   async *stream(text, { voice = "C", speed = 1, pitch = 0, range = 1 } = {}) {
     if (!VOICES.includes(voice)) throw new Error(`목소리는 ${VOICES.join(", ")} 중 하나여야 합니다`);
     if (!(speed >= 0.25 && speed <= 4 && range >= 0 && range <= 3 && Number.isFinite(pitch))) throw new Error("speed는 0.25-4, range는 0-3이어야 합니다");
-    for (const sentence of sentences(text)) yield* this.#read(sentence, VOICES.indexOf(voice), speed, pitch, range);
+    const render = (phones) => this.#render(phones, VOICES.indexOf(voice), speed, pitch, range);
+    if (typeof text === "string") {
+      for (const sentence of sentences(text)) yield* this.#read(sentence, render);
+      return;
+    }
+    const incoming = new Incoming(), joiner = new Joiner();
+    for await (const piece of gathered(text)) for (const { words, ended } of incoming.feed(piece)) yield* this.#advance(incoming, joiner, words, ended, render);
+    for (const { words, ended } of incoming.feed("", true)) yield* this.#advance(incoming, joiner, words, ended, render);
   }
 
-  async *#read(text, voice, speed, pitch, range) {
+  /** 토큰 한 묶음 -> { wave, frames }. 한 번에 만들 수 있는 길이를 넘으면 null이다. */
+  async #render(phones, voice, speed, pitch, range) {
+    if (phones.ids.length > MAX_TOKENS) return null;
+    const { audio, durations } = await this.session.run({
+      tokens: row(phones.ids), stress: row(phones.stress), voice: new ort.Tensor("int64", BigInt64Array.of(BigInt(voice)), [1]),
+      speed: number(speed), pitch_shift: number((pitch * Math.log(2)) / 12), pitch_range: number(range),
+    });
+    const frames = Array.from(durations.data, Number);
+    return frames.reduce((a, b) => a + b, 0) <= MAX_FRAMES ? { wave: limited(Float32Array.from(audio.data)), frames } : null;
+  }
+
+  async *#read(text, render) {
     const phones = phonemize(text);
     if (phones.empty) return;
-    if (phones.ids.length <= MAX_TOKENS) {
-      const { audio, durations } = await this.session.run({
-        tokens: row(phones.ids), stress: row(phones.stress), voice: new ort.Tensor("int64", BigInt64Array.of(BigInt(voice)), [1]),
-        speed: number(speed), pitch_shift: number((pitch * Math.log(2)) / 12), pitch_range: number(range),
-      });
-      const frames = Array.from(durations.data, Number);
-      if (frames.reduce((a, b) => a + b, 0) <= MAX_FRAMES) {
-        const wave = limited(Float32Array.from(audio.data));
-        yield { text, wave, seconds: wave.length / RATE, marks: timeline(phones, frames, wave), pronounced: phones.pronounced };
-        return;
+    const made = await render(phones);
+    if (made) yield { text, wave: made.wave, seconds: made.wave.length / RATE, marks: timeline(phones, made.frames, made.wave), pronounced: phones.pronounced };
+    else for (const part of shorter(text)) yield* this.#read(part, render);
+  }
+
+  /** 새로 읽어도 되는 단어까지, 앞 단어와 미리 본 단어를 함께 합성하고 새 단어의 자리만 낸다. */
+  async *#advance(incoming, joiner, words, ended, render) {
+    const goal = ended ? words.length : words.length - AHEAD;
+    while (incoming.said < goal) {
+      let found = null, see = words.length, stop = goal;
+      while (!found) {
+        const { start, said } = incoming;
+        stop = see === words.length ? goal : Math.max(said + 1, see - AHEAD);
+        found = await this.#words(words.slice(start, see), said - start, stop - start, render);
+        if (found) break;
+        if (see > said + 1) see = Math.max(said + 1, (said + see) >> 1);      // 너무 길다. 뒤를 줄이고, 그래도 길면 앞을 버린다
+        else if (start < said) incoming.start = said;
+        else throw new Error(`한 단어가 너무 깁니다: ${words[said].slice(0, 40)}`);
       }
+      const text = words.slice(incoming.said, stop).join(" "), { phones, frames, wave, begin, end } = found;
+      incoming.said = stop;
+      if (stop - incoming.start > 24) incoming.start = stop - 8;      // 긴 문장에서 같은 앞말을 끝없이 다시 만들지 않는다
+      const { piece, origin } = joiner.add(wave, begin, end, ended && stop === words.length), seconds = piece.length / RATE;
+      if (!piece.length) continue;
+      const marks = phones.empty ? [] : timeline(phones, frames, wave, begin / RATE, end / RATE).map((m) => ({ ...m, begin: m.begin - origin / RATE, end: m.end - origin / RATE }));
+      yield { text, wave: piece, seconds, marks, pronounced: marks.map((m) => m.char || " ").join("").trim() };
     }
-    for (const part of shorter(text)) yield* this.#read(part, voice, speed, pitch, range);
+  }
+
+  /** 단어들을 함께 합성하고 [said, stop)번째 단어가 소리의 어디인지 찾는다. 너무 길면 null이다. */
+  async #words(words, said, stop, render) {
+    const phones = phonemize(words.join(" "));
+    if (phones.empty) return { phones, frames: [], wave: new Float32Array(0), begin: 0, end: 0 };
+    const made = await render(phones);
+    if (!made) return null;
+    const ends = [0], stops = new Set(breaks(phones));
+    made.frames.reduce((at, n, i) => { if (stops.has(i)) ends.push((at + n) * HOP); return at + n; }, 0);
+    const place = (n) => ends[Math.min(n ? count(words.slice(0, n)) : 0, ends.length - 1)], begin = place(said);
+    return { ...made, phones, begin, end: stop === words.length ? made.wave.length : Math.max(begin, place(stop)) };
   }
 
   /** 글 전체를 한 번에 만든다: { wave, sampleRate, seconds, marks } */
@@ -134,16 +241,30 @@ export class TinyKoTTS {
     return { wave, sampleRate: RATE, seconds: length / RATE, marks };
   }
 
-  /** 만들어서 바로 들려준다. 끝까지 나오면 약속이 풀린다. 브라우저 규칙 때문에 누르기 같은 조작 안에서 불러야 한다. */
+  /** 만드는 대로 바로 들려준다. text는 stream()과 같다. 끝까지 나오면 약속이 풀린다. 브라우저 규칙 때문에 누르기 같은 조작 안에서 불러야 한다. */
   async play(text, options) {
-    this.context ??= new AudioContext();
-    this.context.resume();
-    const { wave } = await this.speak(text, options), buffer = this.context.createBuffer(1, wave.length, RATE), node = this.context.createBufferSource();
-    buffer.copyToChannel(wave, 0);
-    node.buffer = buffer;
-    node.connect(this.context.destination);
-    node.start();
-    return new Promise((resolve) => { node.onended = resolve; });
+    const context = (this.context ??= new AudioContext({ sampleRate: RATE })), gain = context.createGain(), soft = 0.008;
+    context.resume();
+    gain.connect(context.destination);
+    let at = 0, ended = null;
+    for await (const { wave } of this.stream(text, options)) {
+      const buffer = context.createBuffer(1, wave.length, RATE), node = context.createBufferSource(), late = at < context.currentTime + soft;
+      buffer.copyToChannel(wave, 0);
+      node.buffer = buffer;
+      node.connect(gain);
+      gain.gain.cancelScheduledValues(0);
+      if (late) {      // 처음이거나, 글이 늦게 와서 소리가 끊겼다
+        at = Math.ceil((context.currentTime + 0.02) * RATE) / RATE;
+        gain.gain.setValueAtTime(0, at);
+        gain.gain.linearRampToValueAtTime(1, at + soft);
+      } else gain.gain.setValueAtTime(1, context.currentTime);
+      node.start(at);
+      at += wave.length / RATE;
+      gain.gain.setValueAtTime(1, Math.max(at - soft, context.currentTime));      // 다음 조각이 제때 오지 않으면 부드럽게 끊는다. 제때 오면 취소한다
+      gain.gain.linearRampToValueAtTime(0, at);
+      ended = new Promise((resolve) => { node.onended = resolve; });
+    }
+    await ended;
   }
 }
 

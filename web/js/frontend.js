@@ -758,22 +758,54 @@ export function phonemize(text) {
 // ── 문장 나누기 ──────────────────────────────────────────
 
 const CLOSING = "\"'”’)]」』»";
-const SENTENCE_END = /(?:(?<=[.!?…])|(?<=[.!?…]["'”’)\]」』»]))\s+/u, NUMBER_END = /(?:^|\s)\d+\.$/u;
+const SENTENCE_END = /(?:(?<=[.!?…])|(?<=[.!?…]["'”’)\]」』»]))\s+/u, NUMBER_END = /(?:^|\s)\p{Nd}+\.$/u;
 const stripClosing = (s) => { let n = s.length; while (n && CLOSING.includes(s[n - 1])) n--; return s.slice(0, n); };
 const finished = (s) => (".!?…,".includes(stripClosing(s).at(-1) || "없음") ? s : s + ".");
 
+const readableText = (s) => /[\p{L}\p{N}]/u.test(s), wordsOf = (s) => s.trim().split(/\s+/u).filter(Boolean);
+
+/** 한 줄을 끝난 문장들과 아직 끝나지 않은 나머지로 나눈다. */
+function divide(one) {
+  const pieces = one.split(SENTENCE_END), rest = pieces.pop(), ended = [];
+  let current = "";
+  for (const piece of pieces) {
+    current = `${current} ${piece}`.trim();
+    if (!NUMBER_END.test(current)) { ended.push(current); current = ""; }
+  }
+  return { ended, rest: `${current} ${rest}`.trim() };
+}
+
 /** 글을 문장으로 나눈다. 끝 부호가 없으면 마침표를 붙인다. */
 export function sentences(text) {
-  const found = [];
-  for (const one of splitLines(text.replaceAll("\ufeff", " "))) {
-    let current = "";
-    for (const piece of one.trim().split(/\s+/u).join(" ").split(SENTENCE_END)) {
-      current = `${current} ${piece}`.trim();
-      if (!NUMBER_END.test(current)) { found.push(current); current = ""; }
-    }
-    found.push(current);
+  return splitLines(text.replaceAll("\ufeff", " ")).flatMap((one) => { const { ended, rest } = divide(wordsOf(one).join(" ")); return [...ended, rest]; }).filter(readableText).map(finished);
+}
+
+/** 글이 조금씩 들어올 때 미리 보는 뒤 단어 수 */
+export const AHEAD = 2;
+
+/** 조금씩 들어오는 글에서 지금 읽어도 되는 단어를 고른다. onnx_infer.py의 Incoming과 같다.
+ *  feed()는 { words, ended }를 차례로 낸다. 받은 쪽은 said를 읽은 데까지 옮긴다. */
+export class Incoming {
+  constructor() { this.text = ""; this.start = this.said = 0; }
+
+  *feed(piece = "", last = false) {
+    this.text += piece.replaceAll("\ufeff", " ");
+    const lines = this.text.split(LINE);
+    this.text = last ? "" : lines.pop();
+    for (const one of lines) { const { ended, rest } = divide(wordsOf(one).join(" ")); yield* this.#finish([...ended, rest]); }
+    const cut = this.text.match(/^[^]*\s/u)?.[0].length ?? 0, { ended, rest } = divide(wordsOf(this.text.slice(0, cut)).join(" ") + (cut ? " " : ""));
+    this.text = (rest ? rest + " " : "") + this.text.slice(cut);
+    yield* this.#finish(ended);
+    const words = wordsOf(rest);
+    if (words.length - AHEAD > this.said) yield { words, ended: false };
   }
-  return found.filter((p) => /[\p{L}\p{N}]/u.test(p)).map(finished);
+
+  *#finish(list) {
+    for (const sentence of list) {
+      if (readableText(sentence)) yield { words: wordsOf(finished(sentence)), ended: true };
+      this.start = this.said = 0;
+    }
+  }
 }
 
 /** 한 번에 읽기에는 긴 문장을 쉼표 뒤나 단어 사이에서 나눈다. 한 단어면 빈 배열이다. */

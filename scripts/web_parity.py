@@ -2,7 +2,7 @@
 
     PYTHONPATH=src python scripts/web_parity.py data/sentences/*.jsonl --fuzz 60000
 
-글마다 문장 나누기, 푼 문장, 발음, 토큰을 견준다. --fuzz는 문장 조각, 숫자, 기호를 마구 섞은 글을 더한다.
+글마다 문장 나누기, 푼 문장, 발음, 토큰, 글이 세 글자씩 들어올 때 읽는 단어의 순서를 견준다. --fuzz는 문장 조각, 숫자, 기호를 마구 섞은 글을 더한다.
 """
 import argparse
 import ast
@@ -15,21 +15,28 @@ import subprocess
 import sys
 import tempfile
 
-from tiny_ko_tts.onnx_infer import readable, sentences
+from tiny_ko_tts.onnx_infer import AHEAD, Incoming, readable, sentences
 from tiny_ko_tts.text import NothingToPronounce
 
 NODE = """
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-const { phonemize, sentences } = await import(pathToFileURL(process.argv[2]));
+const { AHEAD, Incoming, phonemize, sentences } = await import(pathToFileURL(process.argv[2]));
 let bad = 0, count = 0;
+function order(text) {
+  const incoming = new Incoming(), chars = [...text], found = [];
+  const take = ({ words, ended }) => { const stop = words.length - (ended ? 0 : AHEAD); found.push([...words.slice(incoming.said, stop), ended]); incoming.said = stop; };
+  for (let i = 0; i < chars.length; i += 3) for (const one of incoming.feed(chars.slice(i, i + 3).join(""))) take(one);
+  for (const one of incoming.feed("", true)) take(one);
+  return found;
+}
 for (const line of readFileSync(process.argv[3], "utf8").split("\\n")) {
   if (!line) continue;
   const want = JSON.parse(line);
   let got;
   try {
     const p = phonemize(want.text);
-    got = { text: want.text, sentences: sentences(want.text), spoken: p.empty ? "" : p.spoken, ids: p.empty ? [] : p.ids };
+    got = { text: want.text, sentences: sentences(want.text), spoken: p.empty ? "" : p.spoken, ids: p.empty ? [] : p.ids, order: order(want.text) };
   } catch (e) { got = { text: want.text, error: String(e) }; }
   count++;
   if (JSON.stringify(got) !== JSON.stringify(want) && bad++ < 12) console.log("다름", JSON.stringify(want).slice(0, 700), "\\n  웹", JSON.stringify(got).slice(0, 700));
@@ -39,13 +46,29 @@ process.exit(bad ? 1 : 0);
 """
 
 
+def order(text):
+    """글이 세 글자씩 들어올 때 한 번에 읽는 단어들과 문장이 끝났는지."""
+    incoming, found = Incoming(), []
+
+    def take(words, ended):
+        stop = len(words) - (0 if ended else AHEAD)
+        found.append([*words[incoming.said:stop], ended])
+        incoming.said = stop
+    for i in range(0, len(text), 3):
+        for words, ended in incoming.feed(text[i:i + 3]):
+            take(words, ended)
+    for words, ended in incoming.feed(last=True):
+        take(words, ended)
+    return found
+
+
 def expected(text):
     try:
         phones = readable(text)
         said, ids = phones.spoken, list(phones.ids)
     except NothingToPronounce:
         said, ids = "", []
-    return json.dumps({"text": text, "sentences": sentences(text), "spoken": said, "ids": ids}, ensure_ascii=False)
+    return json.dumps({"text": text, "sentences": sentences(text), "spoken": said, "ids": ids, "order": order(text)}, ensure_ascii=False)
 
 
 def test_examples():

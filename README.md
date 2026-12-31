@@ -9,6 +9,7 @@
 - 차분하게 안내하는 목소리 셋, 새벽과 오후와 노을을 고를 수 있다. 셋 다 글 설명으로 새로 만든 가상 목소리다.
 - 날짜, 시각, 금액, 전화번호, 단위, 혈압과 검사 수치, 영어 약어를 스스로 풀어 읽는다. "1정"은 "한 정", "150mg/dL"는 "백오십 밀리그램 퍼 데시리터"로 읽는다.
 - 속도, 음높이, 억양의 폭을 조절할 수 있다.
+- 언어 모델이 글을 쓰는 동안 문장이 끝나기를 기다리지 않고 단어마다 읽을 수 있다.
 - 브라우저 모듈은 글자마다의 시각과 음높이도 돌려준다. 데모의 대사가 읽는 자리를 따라가는 것도 그 값으로 한다.
 - 코드, 모델, 캐릭터 그림 모두 Apache-2.0이라 상업적으로 쓸 수 있다.
 
@@ -32,7 +33,14 @@ const { wave, sampleRate, marks } = await tts.speak("안녕하세요.", { voice:
 // marks: [{ char: "안", begin: 0.107, end: 0.245, pitch: 177.2 }, ...]
 ```
 
-긴 글은 `for await (const part of tts.stream(글))`로 문장마다 받아서 바로 들려줄 수 있다. 직접 호스팅하려면 `web/js/`와 모델 파일을 함께 올린다.
+긴 글은 `for await (const part of tts.stream(글))`로 문장마다 받을 수 있다. 직접 호스팅하려면 `web/js/`와 모델 파일을 함께 올린다.
+
+언어 모델의 답처럼 글이 조금씩 나오면, 글 대신 그 조각을 차례로 내는 것(비동기 이터레이터나 `ReadableStream`)을 넘긴다. 뒤 단어가 두 개 들어온 단어부터 읽으므로 문장이 끝나기를 기다리지 않는다.
+
+```js
+const answer = (await fetch("/chat")).body.pipeThrough(new TextDecoderStream());
+await tts.play(answer, { voice: "E" });
+```
 
 ### Python
 
@@ -52,6 +60,15 @@ tts = Synthesizer("tiny-ko-tts-int8.onnx")
 wave = tts.speak("혈압약은 하루 2번, 1정씩 드세요.", voice="H", speed=1.0)
 write_wav("dose.wav", wave, tts.sample_rate)
 ```
+
+글이 조금씩 나올 때는 `stream()`에 그 조각을 차례로 내는 이터레이터를 넘긴다. 조각은 단어 가운데에서 끊겨도 된다.
+
+```python
+for wave in tts.stream(answer_pieces, voice="E"):     # wave는 float32 배열. 차례로 이어서 재생한다
+    speaker.write(wave)
+```
+
+글이 말보다 늦게 나오면 소리가 문장 가운데에서 끊긴다. 말은 1초에 두 단어 남짓 나간다.
 
 ### 목소리
 
@@ -120,7 +137,7 @@ Qwen3-TTS로 가상 목소리 셋을 만들고, 그 목소리로 읽은 74시간
 
 tiny-ko-tts is a Korean text-to-speech model that runs in the browser and on CPU. One 8.6MB INT8 ONNX file holds three calm voices (Saebyeok, Ohu and Noeul: dawn, afternoon and sunset) and produces 24kHz mono audio. No server or API key is needed, and in the demo your text never leaves your device.
 
-It reads dates, times, prices, phone numbers, units, lab values and common English acronyms in Korean. The browser module also returns the start time, end time and pitch of every syllable, which is how the text follows the voice in the [demo](https://hc-kang.github.io/tiny-ko-tts/).
+It reads dates, times, prices, phone numbers, units, lab values and common English acronyms in Korean. The browser module also returns the start time, end time and pitch of every syllable, which is how the text follows the voice in the [demo](https://hc-kang.github.io/tiny-ko-tts/). Text can also arrive in pieces, for example from a language model: pass an iterator or a `ReadableStream` and each word is spoken as soon as the two words after it are known.
 
 On a fixed set of 160 held-out sentences the character error rate is 0.06-0.13%, measured by transcribing the audio with Whisper large-v3-turbo. This measures clarity, not naturalness. See the code samples above, and the [model card](docs/model-card.md) for methods and limits.
 

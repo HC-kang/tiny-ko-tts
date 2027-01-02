@@ -1,10 +1,10 @@
 # tiny-ko-tts
 
-[![파랑, 노랑, 주황 바탕에 굵은 선으로 그린 세 사람과 tiny-ko-tts 글자](web/og.png)](https://hc-kang.github.io/tiny-ko-tts/)
+[![파랑, 노랑, 주황 바탕에 굵은 선으로 그린 세 사람과 tiny-ko-tts 글자](web/og.png)](https://tiny-ko-tts.blue-rabbit.kr/)
 
 브라우저와 CPU에서 도는 한국어 음성 합성 모델이다. 8.6MB 파일 하나에 목소리 셋이 들어 있고, 서버나 API 키 없이 기기 안에서 24kHz 소리를 만든다. ([English](#english))
 
-**[데모에서 들어 보기](https://hc-kang.github.io/tiny-ko-tts/)** / [모델 내려받기](https://github.com/HC-kang/tiny-ko-tts/releases/latest) / [모델 카드](docs/model-card.md)
+**[데모에서 들어 보기](https://tiny-ko-tts.blue-rabbit.kr/)** / [모델 내려받기](https://github.com/HC-kang/tiny-ko-tts/releases/latest) / [모델 카드](docs/model-card.md)
 
 - 차분하게 안내하는 목소리 셋, 새벽과 오후와 노을을 고를 수 있다. 셋 다 글 설명으로 새로 만든 가상 목소리다.
 - 날짜, 시각, 금액, 전화번호, 단위, 혈압과 검사 수치, 영어 약어를 스스로 풀어 읽는다. "1정"은 "한 정", "150mg/dL"는 "백오십 밀리그램 퍼 데시리터"로 읽는다.
@@ -20,7 +20,7 @@
 ### 웹 페이지
 
 ```js
-import { TinyKoTTS } from "https://hc-kang.github.io/tiny-ko-tts/js/tiny-ko-tts.js";
+import { TinyKoTTS } from "https://tiny-ko-tts.blue-rabbit.kr/js/tiny-ko-tts.js";
 
 const tts = await TinyKoTTS.load();      // 처음 한 번 7MB를 받고, 다음부터는 저장해 둔 것을 쓴다
 button.onclick = () => tts.play("예약은 12월 27일 오후 3시입니다.", { voice: "C" });
@@ -137,7 +137,7 @@ Qwen3-TTS로 가상 목소리 셋을 만들고, 그 목소리로 읽은 74시간
 
 tiny-ko-tts is a Korean text-to-speech model that runs in the browser and on CPU. One 8.6MB INT8 ONNX file holds three calm voices (Saebyeok, Ohu and Noeul: dawn, afternoon and sunset) and produces 24kHz mono audio. No server or API key is needed, and in the demo your text never leaves your device.
 
-It reads dates, times, prices, phone numbers, units, lab values and common English acronyms in Korean. The browser module also returns the start time, end time and pitch of every syllable, which is how the text follows the voice in the [demo](https://hc-kang.github.io/tiny-ko-tts/). Text can also arrive in pieces, for example from a language model: pass an iterator or a `ReadableStream` and each word is spoken as soon as the two words after it are known.
+It reads dates, times, prices, phone numbers, units, lab values and common English acronyms in Korean. The browser module also returns the start time, end time and pitch of every syllable, which is how the text follows the voice in the [demo](https://tiny-ko-tts.blue-rabbit.kr/). Text can also arrive in pieces, for example from a language model: pass an iterator or a `ReadableStream` and each word is spoken as soon as the two words after it are known.
 
 On a fixed set of 160 held-out sentences the character error rate is 0.06-0.13%, measured by transcribing the audio with Whisper large-v3-turbo. This measures clarity, not naturalness. See the code samples above, and the [model card](docs/model-card.md) for methods and limits.
 

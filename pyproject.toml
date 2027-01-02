@@ -27,7 +27,7 @@ train = [
 ]
 
 [project.urls]
-Homepage = "https://hc-kang.github.io/tiny-ko-tts/"
+Homepage = "https://tiny-ko-tts.blue-rabbit.kr/"
 Repository = "https://github.com/HC-kang/tiny-ko-tts"
 
 [tool.uv.dependency-groups]

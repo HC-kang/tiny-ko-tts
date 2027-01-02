@@ -1,6 +1,6 @@
 // 브라우저에서 한국어를 읽는다. 서버가 필요 없다.
 //
-//     import { TinyKoTTS } from "https://hc-kang.github.io/tiny-ko-tts/js/tiny-ko-tts.js";
+//     import { TinyKoTTS } from "https://tiny-ko-tts.blue-rabbit.kr/js/tiny-ko-tts.js";
 //     const tts = await TinyKoTTS.load();
 //     await tts.play("예약은 12월 27일 오후 3시입니다.", { voice: "C" });
 //
